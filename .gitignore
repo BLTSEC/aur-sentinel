@@ -1,0 +1,11 @@
+# Local run output / scratch
+*.log
+*.out
+*.tmp
+*.swp
+.DS_Store
+
+# Do not commit local IOC/package-list experiments by accident
+affected-packages.txt
+local-findings.txt
+findings*.txt
