@@ -45,6 +45,32 @@ The script is designed to be safer than piping unknown remote scripts into a she
 - It does not upload data anywhere.
 - It prints only findings and high-level status, not full package databases, shell histories, browser data, or secrets.
 
+## Indicators of Compromise covered
+
+The script and this README intentionally include only public indicators from the incident research. The affected AUR package list is **not embedded** because it changed during early response; use `--fetch-list` or `--affected-list FILE` for package-name matching.
+
+| Type | Indicator |
+| --- | --- |
+| Malicious npm/Bun package name | `atomic-lockfile` |
+| Malicious npm/Bun package name | `js-digest` |
+| Payload/build path string | `src/hooks/deps` |
+| Payload filename | `deps` |
+| Masquerade/suspicious filename | `monero-wallet-gui` |
+| Suspicious downloaded script name | `temp.sh` |
+| Reported SHA256 | `6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b` |
+| Reported SHA256 | `7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316` |
+| Reported 32-character hash string | `42b59fdbe1b72895b2951412222ebf40` |
+| Reported ELF payload size | `3,040,376` bytes |
+| Reported Tor/onion host fragment | `olrh4mibs62l6kkuvvjyc5lrercqg5tz543r4lsw3o6mh5qb7g7sneid.onion` |
+| Reported HTTP path/method | `POST /api/agent` |
+| Reported HTTP path/method | `POST /upload` |
+| Reported pinned BPF map | `/sys/fs/bpf/hidden_pids` |
+| Reported pinned BPF map | `/sys/fs/bpf/hidden_names` |
+| Reported pinned BPF map | `/sys/fs/bpf/hidden_inodes` |
+| Persistence behavior checked | recent systemd services with `Restart=always` / `RestartSec=30` |
+
+These IoCs are used for local text, metadata, process, persistence, BPF-map, filename, size, and hash checks. Treat matches as triage leads: review context, preserve evidence if needed, and do not assume the script can prove complete compromise scope.
+
 ## What it checks
 
 ### 1. Pacman / AUR exposure
