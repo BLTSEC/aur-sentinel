@@ -28,6 +28,12 @@ Recommended higher-coverage run:
 sudo bash aur-sentinel.sh --fetch-list --deep-hash
 ```
 
+Optional extended heuristic review:
+
+```bash
+sudo bash aur-sentinel.sh --fetch-list --deep-hash --extended
+```
+
 Offline / manually reviewed affected-package list:
 
 ```bash
@@ -44,6 +50,7 @@ The script is designed to be safer than piping unknown remote scripts into a she
 - `--affected-list FILE` lets you use a local list you reviewed or obtained elsewhere.
 - It does not upload data anywhere.
 - It prints only findings and high-level status, not full package databases, shell histories, browser data, or secrets.
+- `--extended` is opt-in because generic compromise heuristics are broader and may produce false positives.
 
 ## Indicators of Compromise covered
 
@@ -144,6 +151,21 @@ Known public SHA256 indicators included in the script:
 - `6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b`
 - `7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316`
 
+### 9. Extended generic compromise checks (`--extended`)
+
+These checks are **off by default** because they are broader than this specific AUR campaign and may produce false positives. They are useful as a conservative first-pass review when you want more than campaign-specific IoCs. Line contents are suppressed for sensitive files where practical.
+
+`--extended` currently checks for:
+
+- non-empty `/etc/ld.so.preload`;
+- visible processes running from `/tmp`, `/var/tmp`, `/dev/shm`, or suspicious deleted executables;
+- generic shell startup injection patterns in Bash, Zsh, and Fish configs, such as `curl | ...`, `wget | ...`, `eval $(...)`, base64 decode pipes, and `LD_PRELOAD=`;
+- risky lifecycle hook patterns in global npm/Bun/pnpm package `preinstall`, `install`, and `postinstall` scripts;
+- risky command patterns in persistence-related files such as systemd units, desktop autostarts, pacman hooks, and Hyprland `autostart.lua`;
+- SSH `authorized_keys` entries using forced `command=` options.
+
+Treat `--extended` findings as triage leads, not automatic proof of this AUR campaign.
+
 ## Options
 
 ```text
@@ -161,6 +183,12 @@ Options:
   --deep-hash
       Hash more recently modified small files under /home, /var/lib, /opt,
       /usr/local, /tmp, and /etc/systemd. Slower but may catch renamed payloads.
+
+  --extended
+      Run opt-in generic Linux compromise checks. These are broader and noisier
+      than campaign-specific IoCs: ld.so.preload, volatile executable paths,
+      shell config injection patterns, npm/Bun lifecycle hooks, suspicious
+      persistence snippets, and SSH authorized_keys forced-command entries.
 
   --since YYYY-MM-DD
       Date used for recent service/deep-hash checks. Default: 2026-06-10.
@@ -190,7 +218,8 @@ Something needs review, or a check could not be completed. Examples:
 - affected package name appears in history but provenance is unclear;
 - package-list download failed;
 - `pacman -U` history exists and should be reviewed;
-- suspicious candidate file name exists but does not match a known hash.
+- suspicious candidate file name exists but does not match a known hash;
+- `--extended` heuristic finds generic persistence, shell config, npm hook, volatile executable, or SSH forced-command patterns.
 
 ### `[BAD]`
 
@@ -226,6 +255,7 @@ The package-name list was changing during early response. This script therefore 
 - The affected-package list may be incomplete, stale, or unavailable.
 - Renamed, modified, or second-stage payloads may not match current indicators.
 - `bpftool` is optional; without it, BPF checking is limited to visible pinned map names.
+- `--extended` findings can be noisy and may identify legitimate administrator customizations.
 - This tool does not clean malware and does not rotate credentials.
 
 ## Development / review
@@ -246,6 +276,12 @@ High-coverage local run:
 
 ```bash
 sudo bash aur-sentinel.sh --fetch-list --deep-hash
+```
+
+Extended heuristic run:
+
+```bash
+sudo bash aur-sentinel.sh --fetch-list --deep-hash --extended
 ```
 
 Contributions should keep the script auditable, avoid executing remote content, and avoid collecting or printing secrets.

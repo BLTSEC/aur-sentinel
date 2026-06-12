@@ -16,9 +16,10 @@ set -uo pipefail
 IFS=$'\n\t'
 shopt -s nullglob
 
-VERSION="2026-06-12.3"
+VERSION="2026-06-12.4"
 FETCH_LIST=0
 DEEP_HASH=0
+EXTENDED=0
 LIST_FILE=""
 SINCE_DATE="2026-06-10"
 
@@ -59,6 +60,12 @@ Options:
       Hash more recently modified small files under /home, /var/lib, /opt,
       /usr/local, /tmp, and /etc/systemd. Slower but may catch renamed payloads.
 
+  --extended
+      Run opt-in generic Linux compromise checks. These are broader and noisier
+      than campaign-specific IoCs: ld.so.preload, volatile executable paths,
+      shell config injection patterns, npm/Bun lifecycle hooks, suspicious
+      persistence snippets, and SSH authorized_keys forced-command entries.
+
   --since YYYY-MM-DD
       Date used for recent service/deep-hash checks. Default: 2026-06-10.
 
@@ -68,6 +75,7 @@ Options:
 Recommended use:
   bash aur-sentinel.sh --fetch-list
   sudo bash aur-sentinel.sh --fetch-list --deep-hash
+  sudo bash aur-sentinel.sh --fetch-list --deep-hash --extended
 USAGE
 }
 
@@ -83,6 +91,7 @@ while (($#)); do
       LIST_FILE="$1"
       ;;
     --deep-hash) DEEP_HASH=1 ;;
+    --extended) EXTENDED=1 ;;
     --since)
       shift
       if [[ $# -eq 0 || ! "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
@@ -625,6 +634,254 @@ check_files() {
   hash_candidates "default" "${roots[@]}"
 }
 
+check_extended_ld_preload() {
+  local preload="/etc/ld.so.preload"
+  if [[ -s "$preload" ]]; then
+    local entries
+    entries="$(tr '\n' ' ' < "$preload" 2>/dev/null | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')" || entries="unreadable"
+    warn "$preload exists and is non-empty; review dynamic linker preload injection risk: ${entries:-unreadable}"
+  else
+    ok "No non-empty /etc/ld.so.preload file found."
+  fi
+}
+
+check_extended_volatile_executables() {
+  local hits="$TMPDIR_CREATED/extended-volatile-executables.txt"
+  : > "$hits"
+
+  local pid_dir pid exe comm
+  for pid_dir in /proc/[0-9]*/; do
+    pid="${pid_dir%/}"
+    pid="${pid##*/}"
+    [[ "$pid" == "$$" || "$pid" == "$BASHPID" ]] && continue
+    exe="$(readlink "$pid_dir/exe" 2>/dev/null || true)"
+    [[ -n "$exe" ]] || continue
+    [[ "$exe" == memfd:* ]] && continue
+
+    if [[ "$exe" == *" (deleted)" ]]; then
+      comm="$(cat "$pid_dir/comm" 2>/dev/null || true)"
+      case "$comm" in
+        chrome|google-chrome|chromium|chromium-browser|electron|electron[0-9]*|firefox|firefox-bin|brave|brave-browser|opera|opera-browser|vivaldi|vivaldi-bin|msedge|microsoft-edge|nacl_helper|chrome_crashpad|chrome_sandbox|renderer|gpu-process|utility)
+          continue
+          ;;
+      esac
+      printf 'PID %s deleted executable: %s\n' "$pid" "$exe" >> "$hits"
+      continue
+    fi
+
+    case "$exe" in
+      /tmp/*|/var/tmp/*|/dev/shm/*)
+        printf 'PID %s volatile executable: %s\n' "$pid" "$exe" >> "$hits"
+        ;;
+    esac
+  done
+
+  if [[ -s "$hits" ]]; then
+    warn "Executable(s) running from volatile paths or deleted files; review manually:"
+    sed -n '1,80p' "$hits" | sed 's/^/       /'
+    [[ "$(wc -l < "$hits")" -gt 80 ]] && echo "       ... truncated ..."
+  else
+    ok "No suspicious volatile/deleted executable paths found in visible processes."
+  fi
+}
+
+check_extended_shell_configs() {
+  local hits="$TMPDIR_CREATED/extended-shell-configs.txt"
+  : > "$hits"
+
+  local pattern='curl[[:space:]][^|;]*[|]|wget[[:space:]][^|;]*[|]|bash[[:space:]]*<\(curl|eval[[:space:]]+\$\(|base64[[:space:]]+(-d|--decode)[^|;]*[|]|LD_PRELOAD='
+  local home_dir file line_no rest
+  while IFS= read -r home_dir; do
+    [[ -d "$home_dir" ]] || continue
+    local files=(
+      "$home_dir/.bashrc"
+      "$home_dir/.bash_profile"
+      "$home_dir/.profile"
+      "$home_dir/.zshrc"
+      "$home_dir/.zprofile"
+      "$home_dir/.config/fish/config.fish"
+    )
+    local fish_conf
+    for fish_conf in "$home_dir/.config/fish/conf.d/"*.fish; do
+      [[ -f "$fish_conf" ]] && files+=("$fish_conf")
+    done
+    for file in "${files[@]}"; do
+      [[ -f "$file" && -r "$file" ]] || continue
+      while IFS=: read -r line_no rest; do
+        [[ -n "${line_no:-}" ]] || continue
+        [[ "${rest:-}" =~ ^[[:space:]]*# ]] && continue
+        printf '%s:%s\n' "$file" "$line_no" >> "$hits"
+      done < <(grep -nE "$pattern" "$file" 2>/dev/null || true)
+    done
+  done < <(candidate_homes)
+
+  if [[ -s "$hits" ]]; then
+    warn "Shell startup files contain generic injection patterns; line contents suppressed:"
+    sort -u "$hits" | sed -n '1,80p' | sed 's/^/       /'
+  else
+    ok "No generic shell startup injection patterns found."
+  fi
+}
+
+check_extended_node_lifecycle_hooks() {
+  local roots="$TMPDIR_CREATED/extended-node-roots.txt"
+  local hits="$TMPDIR_CREATED/extended-node-hooks.txt"
+  : > "$roots"
+  : > "$hits"
+
+  if have npm; then
+    npm root -g 2>/dev/null >> "$roots" || true
+  fi
+
+  local home_dir
+  while IFS= read -r home_dir; do
+    [[ -d "$home_dir" ]] || continue
+    printf '%s\n' \
+      "$home_dir/.bun/install/global/node_modules" \
+      "$home_dir/.local/share/pnpm/global" \
+      "$home_dir/.local/share/pnpm/global/5/node_modules" \
+      "$home_dir/.local/share/pnpm/global/6/node_modules" >> "$roots"
+  done < <(candidate_homes)
+
+  local root json result
+  while IFS= read -r root; do
+    [[ -d "$root" ]] || continue
+    find "$root" -mindepth 1 -maxdepth 3 -type f -name package.json -print0 2>/dev/null |
+      while IFS= read -r -d '' json; do
+        while IFS= read -r result; do
+          [[ -n "$result" ]] && printf '%s\n' "$result" >> "$hits"
+        done < <(python3 - "$json" <<'PY' 2>/dev/null
+import json
+import pathlib
+import re
+import sys
+
+path = pathlib.Path(sys.argv[1])
+try:
+    data = json.loads(path.read_text(errors="replace"))
+except Exception:
+    raise SystemExit(0)
+
+name = data.get("name") or path.parent.name
+scripts = data.get("scripts") or {}
+if not isinstance(scripts, dict):
+    raise SystemExit(0)
+
+patterns = {
+    "curl": re.compile(r"\bcurl\b", re.I),
+    "wget": re.compile(r"\bwget\b", re.I),
+    "eval": re.compile(r"\beval\b", re.I),
+    "base64-decode": re.compile(r"\bbase64\b.*\b(-d|--decode)\b", re.I),
+    "shell-c": re.compile(r"\b(ba|z|fi)?sh\b\s+-c\b", re.I),
+    "inline-code": re.compile(r"\b(node|python|python3|perl|ruby)\b\s+-e\b", re.I),
+    "exec-call": re.compile(r"\bexec\s*\(", re.I),
+}
+
+for hook in ("preinstall", "install", "postinstall"):
+    value = scripts.get(hook)
+    if not isinstance(value, str):
+        continue
+    matched = sorted(label for label, pattern in patterns.items() if pattern.search(value))
+    if matched:
+        print(f"{name} {hook} matched {','.join(matched)} ({path})")
+PY
+)
+      done
+  done < <(sort -u "$roots")
+
+  if [[ -s "$hits" ]]; then
+    warn "Global npm/Bun/pnpm package lifecycle hooks contain generic risky patterns; script contents suppressed:"
+    sort -u "$hits" | sed -n '1,80p' | sed 's/^/       /'
+  else
+    ok "No generic risky lifecycle hooks found in checked global npm/Bun/pnpm package roots."
+  fi
+}
+
+check_extended_persistence_snippets() {
+  local hits="$TMPDIR_CREATED/extended-persistence.txt"
+  : > "$hits"
+
+  local pattern='curl[[:space:]]|wget[[:space:]]|base64[[:space:]]+(-d|--decode)|/dev/shm/|/tmp/[^[:space:]";]*(\.sh|\.py|\.pl|\.bin|\.elf)|/var/tmp/[^[:space:]";]*(\.sh|\.py|\.pl|\.bin|\.elf)|nc[[:space:]]|ncat[[:space:]]|socat[[:space:]]|bash[[:space:]]+-c.*(curl|wget|base64|/tmp/|/dev/shm/)|sh[[:space:]]+-c.*(curl|wget|base64|/tmp/|/dev/shm/)|python3?[[:space:]]+-c.*(socket|urllib|requests|base64|exec)'
+  local dirs=(
+    "/etc/systemd/system"
+    "/run/systemd/system"
+    "/etc/pacman.d/hooks"
+  )
+  if [[ "$(id -u)" -eq 0 ]]; then
+    dirs+=("/usr/lib/systemd/system")
+  fi
+  local home_dir
+  while IFS= read -r home_dir; do
+    [[ -d "$home_dir" ]] || continue
+    dirs+=(
+      "$home_dir/.config/systemd/user"
+      "$home_dir/.config/autostart"
+      "$home_dir/.config/hypr/autostart.lua"
+    )
+  done < <(candidate_homes)
+
+  local dir file candidates
+  candidates="$TMPDIR_CREATED/extended-persistence-candidates.txt"
+  : > "$candidates"
+  for dir in "${dirs[@]}"; do
+    if [[ -f "$dir" ]]; then
+      printf '%s\0' "$dir" >> "$candidates"
+    elif [[ -d "$dir" ]]; then
+      find "$dir" -type f \
+        \( -name '*.service' -o -name '*.timer' -o -name '*.desktop' -o -name '*.hook' -o -name '*.conf' -o -name 'autostart.lua' \) \
+        -print0 2>/dev/null >> "$candidates"
+    fi
+  done
+
+  while IFS= read -r -d '' file; do
+    if grep -Iq . "$file" 2>/dev/null && grep -qE "$pattern" "$file" 2>/dev/null; then
+      printf '%s\n' "$file" >> "$hits"
+    fi
+  done < "$candidates"
+
+  if [[ -s "$hits" ]]; then
+    warn "Persistence-related files contain generic risky command patterns; contents suppressed:"
+    sort -u "$hits" | sed -n '1,80p' | sed 's/^/       /'
+  else
+    ok "No generic risky command patterns found in checked persistence locations."
+  fi
+}
+
+check_extended_ssh_forced_commands() {
+  local hits="$TMPDIR_CREATED/extended-ssh-authorized-keys.txt"
+  : > "$hits"
+
+  local home_dir file line_no rest
+  while IFS= read -r home_dir; do
+    [[ -d "$home_dir" ]] || continue
+    file="$home_dir/.ssh/authorized_keys"
+    [[ -f "$file" && -r "$file" ]] || continue
+    while IFS=: read -r line_no rest; do
+      [[ -n "${line_no:-}" ]] || continue
+      [[ "${rest:-}" =~ ^[[:space:]]*# ]] && continue
+      printf '%s:%s\n' "$file" "$line_no" >> "$hits"
+    done < <(grep -nE '(^|[[:space:]])command=' "$file" 2>/dev/null || true)
+  done < <(candidate_homes)
+
+  if [[ -s "$hits" ]]; then
+    warn "SSH authorized_keys forced-command entries found; line contents suppressed:"
+    sort -u "$hits" | sed -n '1,80p' | sed 's/^/       /'
+  else
+    ok "No SSH authorized_keys forced-command entries found."
+  fi
+}
+
+check_extended_generic() {
+  section "Extended generic compromise checks"
+  note "Extended checks are heuristic and may produce false positives; review WARN results manually."
+  check_extended_ld_preload
+  check_extended_volatile_executables
+  check_extended_shell_configs
+  check_extended_node_lifecycle_hooks
+  check_extended_persistence_snippets
+  check_extended_ssh_forced_commands
+}
+
 summary() {
   section "Summary"
   echo "BAD findings:  $BAD"
@@ -653,6 +910,14 @@ EOF
 RESULT: NO STRONG IoC FOUND, BUT WARNINGS REMAIN.
 Review warnings above. For higher assurance, rerun with:
   sudo bash aur-sentinel.sh --fetch-list --deep-hash
+EOF
+    if [[ "$EXTENDED" -eq 0 ]]; then
+      cat <<'EOF'
+or add --extended for broader generic compromise heuristics:
+  sudo bash aur-sentinel.sh --fetch-list --deep-hash --extended
+EOF
+    fi
+    cat <<'EOF'
 or boot trusted live media and inspect the installed system offline.
 EOF
     exit 1
@@ -665,6 +930,11 @@ Caveat: no live-system script can prove absence of a kernel/rootkit compromise.
 For high assurance, inspect from trusted live media and rotate sensitive
 credentials if you believe any affected AUR build ran.
 EOF
+  if [[ "$EXTENDED" -eq 0 ]]; then
+    cat <<'EOF'
+For broader generic checks, rerun with --extended.
+EOF
+  fi
 }
 
 main() {
@@ -679,6 +949,9 @@ main() {
   check_bpf
   check_processes_and_network
   check_files
+  if [[ "$EXTENDED" -eq 1 ]]; then
+    check_extended_generic
+  fi
   summary
 }
 
