@@ -220,22 +220,6 @@ This tool is based on public reporting and analysis available on June 12, 2026:
 
 The package-name list was changing during early response. This script therefore treats package lists as external data and supports both `--fetch-list` and manually reviewed `--affected-list FILE` workflows.
 
-## Why this is worth distributing
-
-The fastest public checks during the incident were useful one-liners, but they mostly answered only one question: “does an installed package name match this list?” That is helpful but incomplete. This script adds layered, still-auditable checks for:
-
-- current package exposure;
-- pacman install/upgrade history;
-- AUR helper caches;
-- npm/Bun artifacts;
-- systemd persistence;
-- BPF map names;
-- process/socket indicators;
-- known payload hashes and suspicious candidate files;
-- multi-user home coverage when run with `sudo`.
-
-It remains a best-effort triage helper, but it gives Arch users a safer and broader first-pass review than executing unreviewed remote scripts or relying only on a package-name comparison.
-
 ## Limitations
 
 - A live system with a rootkit can lie to live response tools.
