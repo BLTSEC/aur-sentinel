@@ -801,7 +801,7 @@ check_extended_persistence_snippets() {
   local hits="$TMPDIR_CREATED/extended-persistence.txt"
   : > "$hits"
 
-  local pattern='curl[[:space:]]|wget[[:space:]]|base64[[:space:]]+(-d|--decode)|/dev/shm/|/tmp/[^[:space:]";]*(\.sh|\.py|\.pl|\.bin|\.elf)|/var/tmp/[^[:space:]";]*(\.sh|\.py|\.pl|\.bin|\.elf)|nc[[:space:]]|ncat[[:space:]]|socat[[:space:]]|bash[[:space:]]+-c.*(curl|wget|base64|/tmp/|/dev/shm/)|sh[[:space:]]+-c.*(curl|wget|base64|/tmp/|/dev/shm/)|python3?[[:space:]]+-c.*(socket|urllib|requests|base64|exec)'
+  local pattern='curl[[:space:]]|wget[[:space:]]|base64[[:space:]]+(-d|--decode)|/dev/shm/|/tmp/[^[:space:]";]*(\.sh|\.py|\.pl|\.bin|\.elf)|/var/tmp/[^[:space:]";]*(\.sh|\.py|\.pl|\.bin|\.elf)|(^|[^[:alnum:]_.-])nc[[:space:]]|(^|[^[:alnum:]_.-])ncat[[:space:]]|(^|[^[:alnum:]_.-])socat[[:space:]]|bash[[:space:]]+-c.*(curl|wget|base64|/tmp/|/dev/shm/)|sh[[:space:]]+-c.*(curl|wget|base64|/tmp/|/dev/shm/)|python3?[[:space:]]+-c.*(socket|urllib|requests|base64|exec)'
   local dirs=(
     "/etc/systemd/system"
     "/run/systemd/system"
