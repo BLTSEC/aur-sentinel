@@ -1,6 +1,6 @@
 # AUR Sentinel
 
-Best-effort local triage for the June 2026 Arch User Repository (AUR) supply-chain campaign involving malicious `atomic-lockfile` / `js-digest` npm/Bun package activity, an ELF payload commonly discussed as `deps`, infostealer behavior, and optional root-only eBPF rootkit behavior.
+Best-effort local triage for the June 2026 Arch User Repository (AUR) supply-chain campaign involving malicious `atomic-lockfile` / `js-digest` / `lockfile-js` npm/Bun package activity, an ELF payload commonly discussed as `deps`, infostealer behavior, and optional root-only eBPF rootkit behavior.
 
 This project is intentionally small: one auditable Bash script that helps Arch Linux users quickly answer:
 
@@ -47,6 +47,7 @@ The script is designed to be safer than piping unknown remote scripts into a she
 - It does **not** execute downloaded code.
 - Network access is **off by default**.
 - `--fetch-list` downloads public package-name lists as data only and normalizes them before comparison.
+- `--fetch-list` also includes a small supplemental package-name set from the 2026-06-12 Arch aur-general report for names that were absent from the current public list URLs when verified.
 - `--affected-list FILE` lets you use a local list you reviewed or obtained elsewhere.
 - It does not upload data anywhere.
 - It prints only findings and high-level status, not full package databases, shell histories, browser data, or secrets.
@@ -60,6 +61,7 @@ The script and this README intentionally include only public indicators from the
 | --- | --- |
 | Malicious npm/Bun package name | `atomic-lockfile` |
 | Malicious npm/Bun package name | `js-digest` |
+| Malicious/associated npm package name | `lockfile-js` |
 | Payload/build path string | `src/hooks/deps` |
 | Payload filename | `deps` |
 | Masquerade/suspicious filename | `monero-wallet-gui` |
@@ -85,7 +87,7 @@ These IoCs are used for local text, metadata, process, persistence, BPF-map, fil
 - Lists current foreign packages with `pacman -Qqm`.
 - Compares current foreign package names against an affected-package list when provided.
 - Compares all installed package names as a fallback to catch packages that may have moved into third-party repos.
-- Checks that `atomic-lockfile` and `js-digest` are not installed as pacman packages.
+- Checks that `atomic-lockfile`, `js-digest`, and `lockfile-js` are not installed as pacman packages.
 
 ### 2. Pacman history
 
@@ -112,7 +114,7 @@ It looks for campaign indicators in cached PKGBUILDs, install scripts, and relat
 
 - Checks global npm packages when `npm` is installed.
 - Checks global Bun packages when `bun` is installed.
-- Searches user homes and `/tmp` for `node_modules/atomic-lockfile`, `node_modules/js-digest`, and lockfile/package metadata references.
+- Searches user homes and `/tmp` for `node_modules/atomic-lockfile`, `node_modules/js-digest`, `node_modules/lockfile-js`, and lockfile/package metadata references.
 
 ### 5. Systemd persistence
 
@@ -141,7 +143,7 @@ By default the script looks for suspicious filenames and sizes, including:
 
 - `deps`
 - `monero-wallet-gui`
-- paths containing `atomic-lockfile` or `js-digest`
+- paths containing `atomic-lockfile`, `js-digest`, or `lockfile-js`
 - files matching the reported 3,040,376-byte ELF payload size
 
 With `--deep-hash`, it also hashes recently modified small files under common roots such as `/home`, `/var/lib`, `/opt`, `/usr/local`, `/tmp`, and `/etc/systemd`.
