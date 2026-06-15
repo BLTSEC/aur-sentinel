@@ -1,6 +1,6 @@
 # AUR Sentinel
 
-Best-effort local triage for the June 2026 Arch User Repository (AUR) supply-chain campaign involving malicious `atomic-lockfile` / `js-digest` / `lockfile-js` npm/Bun package activity, an ELF payload commonly discussed as `deps`, infostealer behavior, and optional root-only eBPF rootkit behavior.
+Best-effort local triage for the June 2026 Arch User Repository (AUR) supply-chain campaign involving malicious `atomic-lockfile` / `js-digest` / `lockfile-js` npm/Bun package activity, community-reported follow-on package-name indicators such as `nextfile-js`, an ELF payload commonly discussed as `deps`, infostealer behavior, and optional root-only eBPF rootkit behavior.
 
 This project is intentionally small: one auditable Bash script that helps Arch Linux users quickly answer:
 
@@ -46,8 +46,8 @@ The script is designed to be safer than piping unknown remote scripts into a she
 
 - It does **not** execute downloaded code.
 - Network access is **off by default**.
-- `--fetch-list` downloads public package-name lists as data only and normalizes them before comparison.
-- `--fetch-list` also includes a small supplemental package-name set from the 2026-06-12 Arch aur-general report for names that were absent from the current public list URLs when verified.
+- `--fetch-list` downloads public package-name lists as data only and normalizes them before comparison. The primary source is the Arch Linux HedgeDoc list linked from aur-general.
+- `--fetch-list` also includes a small supplemental package-name set from the 2026-06-12 Arch aur-general report for names that were absent from the public list URLs when originally verified.
 - `--affected-list FILE` lets you use a local list you reviewed or obtained elsewhere.
 - It does not upload data anywhere.
 - It prints only findings and high-level status, not full package databases, shell histories, browser data, or secrets.
@@ -55,19 +55,21 @@ The script is designed to be safer than piping unknown remote scripts into a she
 
 ## Indicators of Compromise covered
 
-The script and this README intentionally include only public indicators from the incident research. The affected AUR package list is **not embedded** because it changed during early response; use `--fetch-list` or `--affected-list FILE` for package-name matching.
+The script and this README intentionally include public indicators from incident research plus a small number of clearly labeled community-reported indicators. The affected AUR package list is **not embedded** because it changed during early response; use `--fetch-list` or `--affected-list FILE` for package-name matching.
 
 | Type | Indicator |
 | --- | --- |
 | Malicious npm/Bun package name | `atomic-lockfile` |
 | Malicious npm/Bun package name | `js-digest` |
 | Malicious/associated npm package name | `lockfile-js` |
+| Community-reported suspicious npm package name | `nextfile-js` |
 | Payload/build path string | `src/hooks/deps` |
 | Payload filename | `deps` |
 | Masquerade/suspicious filename | `monero-wallet-gui` |
 | Suspicious downloaded script name | `temp.sh` |
 | Reported SHA256 | `6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b` |
 | Reported SHA256 | `7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316` |
+| Community-reported SHA256 | `47893d9badc38c54b71321263ce8178c1abb10396e0aadf9793e61ec8829e204` |
 | Reported 32-character hash string | `42b59fdbe1b72895b2951412222ebf40` |
 | Reported ELF payload size | `3,040,376` bytes |
 | Reported Tor/onion host fragment | `olrh4mibs62l6kkuvvjyc5lrercqg5tz543r4lsw3o6mh5qb7g7sneid.onion` |
@@ -87,7 +89,7 @@ These IoCs are used for local text, metadata, process, persistence, BPF-map, fil
 - Lists current foreign packages with `pacman -Qqm`.
 - Compares current foreign package names against an affected-package list when provided.
 - Compares all installed package names as a fallback to catch packages that may have moved into third-party repos.
-- Checks that `atomic-lockfile`, `js-digest`, and `lockfile-js` are not installed as pacman packages.
+- Checks that `atomic-lockfile`, `js-digest`, `lockfile-js`, and `nextfile-js` are not installed as pacman packages.
 
 ### 2. Pacman history
 
@@ -114,7 +116,7 @@ It looks for campaign indicators in cached PKGBUILDs, install scripts, and relat
 
 - Checks global npm packages when `npm` is installed.
 - Checks global Bun packages when `bun` is installed.
-- Searches user homes and `/tmp` for `node_modules/atomic-lockfile`, `node_modules/js-digest`, `node_modules/lockfile-js`, and lockfile/package metadata references.
+- Searches user homes and `/tmp` for `node_modules/atomic-lockfile`, `node_modules/js-digest`, `node_modules/lockfile-js`, `node_modules/nextfile-js`, and lockfile/package metadata references.
 
 ### 5. Systemd persistence
 
@@ -143,15 +145,16 @@ By default the script looks for suspicious filenames and sizes, including:
 
 - `deps`
 - `monero-wallet-gui`
-- paths containing `atomic-lockfile`, `js-digest`, or `lockfile-js`
+- paths containing `atomic-lockfile`, `js-digest`, `lockfile-js`, or `nextfile-js`
 - files matching the reported 3,040,376-byte ELF payload size
 
 With `--deep-hash`, it also hashes recently modified small files under common roots such as `/home`, `/var/lib`, `/opt`, `/usr/local`, `/tmp`, and `/etc/systemd`.
 
-Known public SHA256 indicators included in the script:
+Known SHA256 indicators included in the script:
 
 - `6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b`
 - `7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316`
+- `47893d9badc38c54b71321263ce8178c1abb10396e0aadf9793e61ec8829e204`
 
 ### 9. Extended generic compromise checks (`--extended`)
 
@@ -241,13 +244,14 @@ Treat this as meaningful evidence until proven otherwise. Examples:
 
 ## Research background
 
-This tool is based on public reporting and analysis available on June 12, 2026:
+This tool is based on public reporting and analysis reviewed through June 15, 2026:
 
 - **BleepingComputer** reported that hundreds of AUR packages were compromised to deliver a rootkit/infostealer and summarized affected credential targets and remediation advice: <https://www.bleepingcomputer.com/news/security/over-400-arch-linux-packages-compromised-to-push-rootkit-infostealer/>
 - **IFIN** described the AUR maintainer spoofing/adoption activity, public affected-package list checking, `atomic-lockfile`, later `js-digest` activity, BPF map names, and response guidance: <https://discourse.ifin.network/t/400-aur-packages-compromised-with-infostealer-and-rootkit/577>
 - **ioctl.fail** published static analysis of the `deps` ELF payload, including persistence behavior, targeted credential stores, C2/upload indicators, eBPF map names, and hashes: <https://ioctl.fail/preliminary-analysis-of-aur-malware/>
 - **Sonatype** reported on a related AUR/npm delivery path where malicious PKGBUILD changes invoked npm to install `atomic-lockfile`: <https://www.sonatype.com/blog/atomic-arch-npm-campaign-adds-malicious-dependency>
 - **Arch Linux aur-general thread** coordinated reports and maintainer response for malicious AUR commits: <https://lists.archlinux.org/archives/list/aur-general%40lists.archlinux.org/thread/FGXPCB3ZVCJIV7FX323SBAX2JHYB7ZS4/>
+- **lenucksi/aur-malware-check** aggregates community detection scripts and supplemental package-name/npm/hash indicators. Indicators adopted from this source are treated as community-reported unless independently covered above: <https://github.com/lenucksi/aur-malware-check>
 
 The package-name list was changing during early response. This script therefore treats package lists as external data and supports both `--fetch-list` and manually reviewed `--affected-list FILE` workflows.
 

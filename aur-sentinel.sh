@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Best-effort triage for the June 2026 AUR atomic-lockfile/js-digest/lockfile-js malware campaign.
+# Includes community-reported follow-on package-name indicators such as nextfile-js.
 #
 # Safe by default:
 #   - Does not execute downloaded code.
@@ -16,24 +17,25 @@ set -uo pipefail
 IFS=$'\n\t'
 shopt -s nullglob
 
-VERSION="2026-06-12.6"
+VERSION="2026-06-15.1"
 FETCH_LIST=0
 DEEP_HASH=0
 EXTENDED=0
 LIST_FILE=""
 SINCE_DATE="2026-06-10"
 
-# Public lists cited by community reporting. These are data-only package lists;
-# they are never executed. Because the affected-package list was still changing
-# on 2026-06-12, prefer --fetch-list or a freshly reviewed --affected-list file.
+# Public lists cited by Arch/community reporting. These are data-only package
+# lists; they are never executed. Because the affected-package list has changed
+# over time, prefer --fetch-list or a freshly reviewed --affected-list file.
 AFFECTED_URLS=(
+  "https://md.archlinux.org/s/SxbqukK6IA/download"
   "https://cscs.pastes.sh/raw/aurvulnlist20260611.txt"
   "https://gist.githubusercontent.com/quantenProjects/3f768dce7331618310f016d975bf8547/raw/beef579f8a8efeed6ccf60788e5b768775550095/packages"
 )
 
-# Supplemental names from the 2026-06-12 Arch aur-general report that were not
-# present in the public data URLs above at verification time. These are package
-# names only; they are appended as data when --fetch-list is used.
+# Supplemental names retained from the 2026-06-12 Arch aur-general comparison.
+# These are package names only; they are appended as data when --fetch-list is
+# used, then deduplicated with fetched sources.
 AFFECTED_SUPPLEMENTAL_NAMES=(
   adom-noteye
   aquaria-ose
@@ -81,9 +83,9 @@ AFFECTED_SUPPLEMENTAL_NAMES=(
   zxtune-git
 )
 
-# IoCs from public analysis as of 2026-06-12.
-IOC_RE='atomic-lockfile|js-digest|lockfile-js|src/hooks/deps|6144D433F8A0316869877B5F834C801251BBB936E5F1577C5680878C7443C98B|6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b|7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316|42B59FDBE1B72895B2951412222EBF40|42b59fdbe1b72895b2951412222ebf40|olrh4mibs62l6kkuvvjyc5lrercqg5tz543r4lsw3o6mh5qb7g7sneid|hidden_pids|hidden_names|hidden_inodes|POST /api/agent|POST /upload|temp\.sh|monero-wallet-gui'
-KNOWN_SHA256_RE='^(6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b|7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316)$'
+# IoCs from public and community analysis as of 2026-06-15.
+IOC_RE='atomic-lockfile|js-digest|lockfile-js|nextfile-js|src/hooks/deps|6144D433F8A0316869877B5F834C801251BBB936E5F1577C5680878C7443C98B|6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b|7883BDA1FF15425F2DBE622C45A3AE105DDFA6175009BBF0B0CAD9BF5C79B316|7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316|47893d9badc38c54b71321263ce8178c1abb10396e0aadf9793e61ec8829e204|42B59FDBE1B72895B2951412222EBF40|42b59fdbe1b72895b2951412222ebf40|olrh4mibs62l6kkuvvjyc5lrercqg5tz543r4lsw3o6mh5qb7g7sneid|hidden_pids|hidden_names|hidden_inodes|POST /api/agent|POST /upload|temp\.sh|monero-wallet-gui'
+KNOWN_SHA256_RE='^(6144d433f8a0316869877b5f834c801251bbb936e5f1577c5680878c7443c98b|7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316|47893d9badc38c54b71321263ce8178c1abb10396e0aadf9793e61ec8829e204)$'
 
 BAD=0
 WARN=0
@@ -188,11 +190,13 @@ candidate_homes() {
 }
 
 normalize_pkg_list() {
-  # Accept plain package names; strip comments/blank lines and obvious HTML/text.
-  sed -E 's/#.*$//; s/[[:space:]]+$//' |
+  # Accept plain package names; strip comments/blank lines, Markdown code
+  # fences, and simple quote wrappers that appeared in some mirrored lists.
+  sed -E 's/#.*$//; s/[[:space:]]+$//; s/^[[:space:]]+//' |
     awk '
       {
         for (i = 1; i <= NF; i++) {
+          gsub(/^[`"\047]+|[`"\047]+$/, "", $i)
           if ($i ~ /^[A-Za-z0-9@._+-]+$/) print $i
         }
       }' |
@@ -221,7 +225,7 @@ hash_candidates() {
   for root in "$@"; do
     [[ -d "$root" ]] || continue
     find "$root" -xdev -type f \
-      \( -name deps -o -name '*atomic-lockfile*' -o -name '*js-digest*' -o -name '*lockfile-js*' -o -name monero-wallet-gui -o -size 3040376c \) \
+      \( -name deps -o -name '*atomic-lockfile*' -o -name '*js-digest*' -o -name '*lockfile-js*' -o -name '*nextfile-js*' -o -name monero-wallet-gui -o -size 3040376c \) \
       -print0 2>/dev/null >> "$candidates"
   done
 
@@ -251,7 +255,7 @@ hash_candidates() {
     if [[ "$sha" =~ $KNOWN_SHA256_RE ]]; then
       bad "Known malicious SHA256 matched: $sha  $file"
       finding_count=$((finding_count + 1))
-    elif [[ "$(basename -- "$file")" == "deps" || "$size" == "3040376" || "$file" == *atomic-lockfile* || "$file" == *js-digest* || "$file" == *lockfile-js* ]]; then
+    elif [[ "$(basename -- "$file")" == "deps" || "$size" == "3040376" || "$file" == *atomic-lockfile* || "$file" == *js-digest* || "$file" == *lockfile-js* || "$file" == *nextfile-js* ]]; then
       warn "Suspicious candidate file did not match known hash: size=$size sha256=${sha:-unreadable} path=$file"
       finding_count=$((finding_count + 1))
     fi
@@ -356,13 +360,13 @@ check_packages() {
   fi
 
   local unexpected_pkg=0 pkg
-  for pkg in atomic-lockfile js-digest lockfile-js; do
+  for pkg in atomic-lockfile js-digest lockfile-js nextfile-js; do
     if pacman -Q "$pkg" >/dev/null 2>&1; then
       bad "Malicious npm package name appears as a pacman package (unexpected): $pkg"
       unexpected_pkg=1
     fi
   done
-  [[ "$unexpected_pkg" -eq 0 ]] && ok "atomic-lockfile/js-digest/lockfile-js are not installed as pacman packages."
+  [[ "$unexpected_pkg" -eq 0 ]] && ok "atomic-lockfile/js-digest/lockfile-js/nextfile-js are not installed as pacman packages."
 }
 
 check_logs() {
@@ -475,7 +479,7 @@ check_npm_bun_artifacts() {
   local found=0
   if have npm; then
     local npm_hits="$TMPDIR_CREATED/npm-global-hits.txt"
-    npm ls -g --depth=0 2>/dev/null | grep -E 'atomic-lockfile|js-digest|lockfile-js' > "$npm_hits" || true
+    npm ls -g --depth=0 2>/dev/null | grep -E 'atomic-lockfile|js-digest|lockfile-js|nextfile-js' > "$npm_hits" || true
     if [[ -s "$npm_hits" ]]; then
       bad "Malicious npm package name found in global npm packages:"
       sed 's/^/       /' "$npm_hits"
@@ -485,7 +489,7 @@ check_npm_bun_artifacts() {
 
   if have bun; then
     local bun_hits="$TMPDIR_CREATED/bun-global-hits.txt"
-    bun pm ls -g 2>/dev/null | grep -E 'atomic-lockfile|js-digest|lockfile-js' > "$bun_hits" || true
+    bun pm ls -g 2>/dev/null | grep -E 'atomic-lockfile|js-digest|lockfile-js|nextfile-js' > "$bun_hits" || true
     if [[ -s "$bun_hits" ]]; then
       bad "Malicious package name found in global Bun packages:"
       sed 's/^/       /' "$bun_hits"
@@ -506,13 +510,13 @@ check_npm_bun_artifacts() {
     [[ -d "$root" ]] || continue
     find "$root" -xdev \
       \( -path '*/.cache/mozilla' -o -path '*/.cache/chromium' -o -path '*/.cache/google-chrome' -o -path '*/.local/share/Trash' \) -prune -o \
-      \( -type d \( -path '*/node_modules/atomic-lockfile' -o -path '*/node_modules/js-digest' -o -path '*/node_modules/lockfile-js' \) -o \
+      \( -type d \( -path '*/node_modules/atomic-lockfile' -o -path '*/node_modules/js-digest' -o -path '*/node_modules/lockfile-js' -o -path '*/node_modules/nextfile-js' \) -o \
          -type f \( -name package.json -o -name package-lock.json -o -name pnpm-lock.yaml -o -name yarn.lock -o -name bun.lockb \) \) \
       -print 2>/dev/null |
     while IFS= read -r path; do
       if [[ -d "$path" ]]; then
         printf 'PACKAGE_DIR %s\n' "$path"
-      elif grep -qE 'atomic-lockfile|js-digest|lockfile-js|src/hooks/deps|6144D433F8A0316869877B5F834C801251BBB936E5F1577C5680878C7443C98B|7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316' "$path" 2>/dev/null; then
+      elif grep -qE 'atomic-lockfile|js-digest|lockfile-js|nextfile-js|src/hooks/deps|6144D433F8A0316869877B5F834C801251BBB936E5F1577C5680878C7443C98B|7883BDA1FF15425F2DBE622C45A3AE105DDFA6175009BBF0B0CAD9BF5C79B316|7883bda1ff15425f2dbe622c45a3ae105ddfa6175009bbf0b0cad9bf5c79b316|47893d9badc38c54b71321263ce8178c1abb10396e0aadf9793e61ec8829e204' "$path" 2>/dev/null; then
         printf 'LOCK_OR_JSON_REF %s\n' "$path"
       fi
     done >> "$artifact_hits"
@@ -525,7 +529,7 @@ check_npm_bun_artifacts() {
   fi
 
   if [[ "$found" -eq 0 ]]; then
-    ok "No atomic-lockfile/js-digest/lockfile-js artifacts found in checked npm/Bun locations."
+    ok "No atomic-lockfile/js-digest/lockfile-js/nextfile-js artifacts found in checked npm/Bun locations."
   fi
 }
 
@@ -645,7 +649,7 @@ check_processes_and_network() {
     exe="$(readlink -f "$p/exe" 2>/dev/null || true)"
     if [[ -n "$exe" && -r "$exe" ]]; then
       case "$(basename -- "$exe")" in
-        deps|monero-wallet-gui|*atomic-lockfile*|*js-digest*|*lockfile-js*)
+        deps|monero-wallet-gui|*atomic-lockfile*|*js-digest*|*lockfile-js*|*nextfile-js*)
           printf 'PID %s EXE %s\n' "$pid" "$exe" >> "$proc_hits"
           ;;
       esac
